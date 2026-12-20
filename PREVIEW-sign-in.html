@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://*.neonauth.c-8.us-east-2.aws.neon.tech http://localhost:3000; img-src 'self' data:; frame-ancestors 'none'">
+  <title>SDT RideConnect: Sign in</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=Plus+Jakarta+Sans:wght@400;600&family=JetBrains+Mono&display=swap">
+  <style>
+    :root {
+      --sdt-ink: #061231; --sdt-navy: #0a1f4d; --sdt-blue: #0b3b8c; --sdt-sky: #2bb3f0;
+      --sdt-gold: #ffc629; --sdt-green: #0e7a46; --sdt-red: #e03131;
+      --page: #f8fafc; --text: #0f172a;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--text);
+           font-family: "Plus Jakarta Sans", system-ui, sans-serif; line-height: 1.5; }
+    .flag-ribbon { height: 8px; background: linear-gradient(to right,
+      var(--sdt-green) 0 20%, var(--sdt-gold) 20% 40%, var(--sdt-red) 40% 60%,
+      #000 60% 80%, #fff 80% 100%); }
+    header { background: var(--sdt-navy); color: #fff; padding: 20px 16px; }
+    header h1 { font-family: "Archivo", sans-serif; font-size: 22px; margin: 0; }
+    header p { margin: 4px 0 0; color: #cfe3ff; font-size: 14px; }
+    main { max-width: 420px; margin: 24px auto; padding: 0 16px; }
+    .card { background: #fff; border: 1px solid #dbe3ef; border-radius: 12px; padding: 20px; }
+    label { display: block; font-weight: 600; margin: 14px 0 6px; }
+    input[type=email], input[type=password], input[type=text] {
+      width: 100%; min-height: 48px; padding: 10px 12px; font-size: 16px;
+      border: 1px solid #94a3b8; border-radius: 8px; }
+    .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 15px; }
+    .check input { width: 22px; height: 22px; margin-top: 2px; }
+    button { width: 100%; min-height: 48px; margin-top: 18px; font-size: 16px; font-weight: 600;
+             border: 0; border-radius: 8px; background: var(--sdt-gold); color: var(--sdt-ink); cursor: pointer; }
+    button.secondary { background: var(--sdt-blue); color: #fff; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tabs button { margin-top: 0; background: #e2e8f0; color: var(--text); }
+    .tabs button[aria-selected=true] { background: var(--sdt-navy); color: #fff; }
+    .message { margin-top: 14px; padding: 12px; border-radius: 8px; font-size: 15px; }
+    .message.error { background: #fde8e8; color: #8a1c1c; }
+    .message.ok { background: #e6f6ee; color: #0a5a33; }
+    .notice { font-size: 13px; color: #334155; margin-top: 16px; }
+    .hidden { display: none; }
+    .code { font-family: "JetBrains Mono", monospace; letter-spacing: 4px; font-size: 20px; text-align: center; }
+    footer { text-align: center; font-size: 12px; color: #475569; padding: 24px 16px; }
+  </style>
+</head>
+<body>
+  <div class="flag-ribbon" aria-hidden="true"></div>
+  <header>
+    <h1>SDT RideConnect</h1>
+    <p>Sign in to book a ride or manage your trips.</p>
+  </header>
+
+  <main>
+    <div class="card">
+      <div class="tabs" role="tablist">
+        <button id="tab-signin" role="tab" aria-selected="true">Sign in</button>
+        <button id="tab-signup" role="tab" aria-selected="false">Create account</button>
+      </div>
+
+      <!-- Sign-in form -->
+      <form id="form-signin">
+        <label for="si-email">Email</label>
+        <input id="si-email" type="email" autocomplete="email" required>
+        <label for="si-password">Password</label>
+        <input id="si-password" type="password" autocomplete="current-password" required>
+        <button type="submit" id="btn-signin">Sign in</button>
+      </form>
+
+      <!-- Sign-up form -->
+      <form id="form-signup" class="hidden">
+        <label for="su-name">Full name</label>
+        <input id="su-name" type="text" autocomplete="name" required>
+        <label for="su-email">Email</label>
+        <input id="su-email" type="email" autocomplete="email" required>
+        <label for="su-password">Password (at least 8 characters)</label>
+        <input id="su-password" type="password" autocomplete="new-password" minlength="8" required>
+        <label class="check">
+          <input id="su-adult" type="checkbox" required>
+          <span>I am 18 or older. If you are under 18, a parent or guardian must create the account and link it to yours.</span>
+        </label>
+        <button type="submit" id="btn-signup">Create account</button>
+      </form>
+
+      <!-- Verification-code step -->
+      <form id="form-verify" class="hidden">
+        <p>We sent a 6-digit code to <strong id="verify-email"></strong>. Enter it below.</p>
+        <label for="vf-code">Verification code</label>
+        <input id="vf-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+               class="code" autocomplete="one-time-code" required>
+        <button type="submit" id="btn-verify">Verify email</button>
+        <button type="button" id="btn-resend" class="secondary">Send a new code</button>
+      </form>
+
+      <!-- Signed-in state -->
+      <div id="signed-in" class="hidden">
+        <p>You are signed in as <strong id="me-email"></strong>.</p>
+        <button type="button" id="btn-signout" class="secondary">Sign out</button>
+      </div>
+
+      <div id="message" class="message hidden" role="status" aria-live="polite"></div>
+      <p class="notice">
+        Passwords are checked by our sign-in provider. This page never stores your password or your session token
+        in the browser's storage. Your session ends when you close this page.
+      </p>
+    </div>
+  </main>
+
+  <footer>
+    SDT RideConnect is powered by ShareDrop.Trading and GY-HUG Inc. Riders pay drivers directly. SDT does not hold your money.
+  </footer>
+
+<script>
+// PREVIEW ONLY: a mock of the Neon Auth service so the flow can be seen offline.
+// No network calls to the real auth service and no real accounts are created.
+window.SDT_CONFIG = { AUTH_BASE_URL: "https://preview.invalid/auth", API_BASE_URL: "http://localhost:3000" };
+(function () {
+  const realFetch = window.fetch.bind(window);
+  const users = {}; let session = null; let pending = null;
+  const json = (status, body, headers) => new Response(JSON.stringify(body), { status, headers: Object.assign({ "Content-Type": "application/json" }, headers || {}) });
+  window.fetch = async function (url, opts) {
+    const u = String(url);
+    if (!u.startsWith("https://preview.invalid/auth")) return realFetch(url, opts);
+    const path = u.replace("https://preview.invalid/auth", "");
+    const body = opts && opts.body ? JSON.parse(opts.body) : {};
+    if (path === "/sign-up/email") { users[body.email] = { password: body.password, name: body.name, verified: false }; pending = body.email; return json(200, { ok: true }); }
+    if (path === "/email-otp/send-verification-otp") return json(200, { ok: true });
+    if (path === "/email-otp/verify-email") { if (body.otp === "123456" && users[body.email]) { users[body.email].verified = true; session = body.email; return json(200, { ok: true }); } return json(400, { code: "INVALID_OTP" }); }
+    if (path === "/sign-in/email") { const r = users[body.email]; if (!r || r.password !== body.password) return json(401, { code: "INVALID_EMAIL_OR_PASSWORD" }); if (!r.verified) return json(403, { code: "EMAIL_NOT_VERIFIED" }); session = body.email; return json(200, { ok: true }); }
+    if (path === "/get-session") { if (!session) return json(401, {}); return json(200, { user: { email: session, name: users[session].name } }, { "set-auth-jwt": "preview-token-not-real" }); }
+    if (path === "/sign-out") { session = null; return json(200, { ok: true }); }
+    return json(404, {});
+  };
+})();
+</script>
+<script>
+// SDT sign-in logic. The session token lives in memory only: never in localStorage,
+// sessionStorage, cookies set by this page, or the URL.
+(function () {
+  const AUTH = window.SDT_CONFIG.AUTH_BASE_URL;
+  const API = window.SDT_CONFIG.API_BASE_URL;
+
+  // In-memory only. Cleared when the page is closed or reloaded.
+  let accessToken = null;
+  let pendingEmail = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function show(message, kind) {
+    const box = $("message");
+    box.textContent = message;
+    box.className = "message " + (kind === "ok" ? "ok" : "error");
+    box.classList.remove("hidden");
+  }
+  function clearMessage() { $("message").classList.add("hidden"); }
+
+  function setPanel(name) {
+    $("form-signin").classList.toggle("hidden", name !== "signin");
+    $("form-signup").classList.toggle("hidden", name !== "signup");
+    $("form-verify").classList.toggle("hidden", name !== "verify");
+    $("signed-in").classList.toggle("hidden", name !== "signed-in");
+    const tabsVisible = name === "signin" || name === "signup";
+    document.querySelector(".tabs").classList.toggle("hidden", !tabsVisible);
+    $("tab-signin").setAttribute("aria-selected", String(name === "signin"));
+    $("tab-signup").setAttribute("aria-selected", String(name === "signup"));
+    clearMessage();
+  }
+
+  // Calls the Neon Auth service. Cookies are included so the session can be read.
+  async function authCall(path, body, method) {
+    const res = await fetch(AUTH + path, {
+      method: method || "POST",
+      credentials: "include",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    return { ok: res.ok, status: res.status, data };
+  }
+
+  // Reads the session and keeps the JWT in memory for API calls.
+  async function loadSession() {
+    const res = await fetch(AUTH + "/get-session", { credentials: "include" });
+    if (!res.ok) return false;
+    const jwt = res.headers.get("set-auth-jwt");
+    const data = await res.json().catch(() => null);
+    if (!jwt || !data?.user) return false;
+    accessToken = jwt;
+    $("me-email").textContent = data.user.email;
+    return true;
+  }
+
+  function friendlyError(result, fallback) {
+    const code = result.data?.code || "";
+    if (code.includes("INVALID") || result.status === 401) return "That email or password is not right.";
+    if (code.includes("EXISTS") || result.status === 422) return "An account with that email may already exist. Try signing in.";
+    if (result.status === 429) return "Too many attempts. Wait a few minutes and try again.";
+    return fallback;
+  }
+
+  // Sign in
+  $("form-signin").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const btn = $("btn-signin");
+    btn.disabled = true;
+    const email = $("si-email").value.trim();
+    const result = await authCall("/sign-in/email", { email, password: $("si-password").value });
+    btn.disabled = false;
+
+    if (!result.ok) {
+      if (result.data?.code?.includes("NOT_VERIFIED")) {
+        pendingEmail = email;
+        $("verify-email").textContent = email;
+        setPanel("verify");
+        return show("Please verify your email first. We have sent you a code.", "ok");
+      }
+      return show(friendlyError(result, "Sign-in did not work. Please try again."));
+    }
+    if (await loadSession()) {
+      setPanel("signed-in");
+      show("Signed in.", "ok");
+    } else {
+      show("Signed in, but the session could not be read. Please try again.");
+    }
+    $("si-password").value = "";
+  });
+
+  // Sign up. The age check is required, and a minor cannot create an account alone.
+  $("form-signup").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!$("su-adult").checked) {
+      return show("You must be 18 or older to create an account. A parent or guardian can set one up for you.");
+    }
+    const btn = $("btn-signup");
+    btn.disabled = true;
+    const email = $("su-email").value.trim();
+    const result = await authCall("/sign-up/email", {
+      email,
+      password: $("su-password").value,
+      name: $("su-name").value.trim(),
+    });
+    btn.disabled = false;
+    $("su-password").value = "";
+
+    if (!result.ok) {
+      return show(friendlyError(result, "Account could not be created. Please try again."));
+    }
+    pendingEmail = email;
+    $("verify-email").textContent = email;
+    setPanel("verify");
+    show("We have sent a 6-digit code to your email.", "ok");
+  });
+
+  // Verify the email code. The path follows Neon's email verification guide; confirm it before launch.
+  $("form-verify").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const btn = $("btn-verify");
+    btn.disabled = true;
+    const result = await authCall("/email-otp/verify-email", {
+      email: pendingEmail,
+      otp: $("vf-code").value.trim(),
+    });
+    btn.disabled = false;
+    if (!result.ok) {
+      return show("That code is not right or has expired. Request a new code and try again.");
+    }
+    $("vf-code").value = "";
+    if (await loadSession()) {
+      setPanel("signed-in");
+      show("Email verified. You are signed in.", "ok");
+    } else {
+      setPanel("signin");
+      show("Email verified. Please sign in.", "ok");
+    }
+  });
+
+  $("btn-resend").addEventListener("click", async () => {
+    const result = await authCall("/email-otp/send-verification-otp", {
+      email: pendingEmail,
+      type: "email-verification",
+    });
+    show(result.ok ? "A new code has been sent." : "The code could not be sent. Try again in a minute.", result.ok ? "ok" : "error");
+  });
+
+  $("btn-signout").addEventListener("click", async () => {
+    await authCall("/sign-out", {});
+    accessToken = null;
+    setPanel("signin");
+    show("You have signed out.", "ok");
+  });
+
+  $("tab-signin").addEventListener("click", () => setPanel("signin"));
+  $("tab-signup").addEventListener("click", () => setPanel("signup"));
+
+  // Exposed for the rest of the app: calls the platform API with the in-memory token.
+  window.sdtApi = {
+    async get(path) { return request("GET", path); },
+    async post(path, body) { return request("POST", path, body); },
+    isSignedIn() { return Boolean(accessToken); },
+  };
+
+  async function request(method, path, body) {
+    if (!accessToken) throw new Error("Not signed in.");
+    const res = await fetch(API + path, {
+      method,
+      headers: {
+        Authorization: "Bearer " + accessToken,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { status: res.status, data: await res.json().catch(() => null) };
+  }
+
+  // On load, check whether a session already exists.
+  loadSession().then((signedIn) => setPanel(signedIn ? "signed-in" : "signin"))
+               .catch(() => setPanel("signin"));
+})();
+</script>
+</body>
+</html>
