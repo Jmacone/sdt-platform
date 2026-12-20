@@ -1,0 +1,14 @@
+{
+  "name": "sdt-platform",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "rebuild-stats": "node src/rebuild-stats.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "pg": "^8.16.3"
+  }
+}
