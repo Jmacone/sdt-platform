@@ -1,40 +1,61 @@
 import express from "express";
 import { createPool, withAppContext } from "./db.js";
-import { safetyError, minorBookingError } from "./rules.js";
+import { safetyError, minorBookingError, ALLOWED_FARE_KEYS } from "./rules.js";
+import { verifyToken, loadRole, requireRoles } from "./auth.js";
 import { rebuildDailyStats } from "./rebuild-stats.js";
 
 export function createApp(pool = createPool()) {
   const app = express();
   app.locals.pool = pool;
   app.disable("x-powered-by");
-  app.use(express.json());
+  app.use(express.json({ limit: "16kb" }));
 
+  const allowedOrigins = (process.env.ALLOWED_ORIGINS || "http://localhost:8080")
+    .split(",").map((origin) => origin.trim()).filter(Boolean);
   app.use((req, res, next) => {
-    res.set("Cache-Control", "no-store");
+    const origin = req.header("origin");
+    if (origin && allowedOrigins.includes(origin)) {
+      res.set("Access-Control-Allow-Origin", origin);
+      res.set("Vary", "Origin");
+      res.set("Access-Control-Allow-Headers", "Authorization, Content-Type");
+      res.set("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+    }
+    if (req.method === "OPTIONS") return res.status(204).end();
     next();
   });
 
-  function requirePool(req, res) {
-    if (!pool) {
-      res.status(503).json({ error: "Database is not configured." });
-      return false;
-    }
-    return true;
-  }
+  app.use((req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    res.set("X-Content-Type-Options", "nosniff");
+    next();
+  });
 
-  app.get("/board", async (req, res) => {
-    if (!requirePool(req, res)) return;
-    const role = req.header("x-user-role");
-    if (!["dispatcher", "admin"].includes(role)) {
-      return res.status(403).json({ error: "dispatcher or admin role required" });
-    }
+  app.get("/health", (_req, res) => res.json({ ok: true }));
+
+  app.use(async (req, res, next) => {
+    if (!pool) return res.status(503).json({ error: "Database is not configured." });
     try {
-      const result = await withAppContext(pool, req.header("x-user-id"), role, async (client) => {
+      const userId = await verifyToken(req.header("authorization"));
+      if (!userId) return res.status(401).json({ error: "Sign in required." });
+      const role = await loadRole(pool, userId);
+      if (!role) return res.status(403).json({ error: "Account is not active." });
+      req.auth = { userId, role };
+      next();
+    } catch {
+      res.status(500).json({ error: "Unable to verify session." });
+    }
+  });
+
+  const run = (req, fn) => withAppContext(pool, req.auth.userId, req.auth.role, fn);
+
+  app.get("/board", requireRoles("dispatcher", "admin"), async (req, res) => {
+    try {
+      const result = await run(req, async (client) => {
         const trips = await client.query(
-          "SELECT * FROM trips WHERE status IN ('requested','quoted') ORDER BY created_at"
+          "SELECT id, status, pickup_text, dropoff_text, persons, full_vehicle, eco_share, backhaul, minor_flag, created_at FROM trips WHERE status IN ('requested','quoted') ORDER BY created_at"
         );
         const drivers = await client.query(
-          "SELECT d.*, u.full_name, u.phone FROM drivers d JOIN users u ON u.id = d.user_id WHERE d.approval_status = 'approved' AND d.availability = 'available' AND d.collision_flag = 'none' AND d.safety_score >= 65"
+          "SELECT d.id, d.safety_score, d.rating, u.full_name, u.phone FROM drivers d JOIN users u ON u.id = d.user_id WHERE d.approval_status = 'approved' AND d.availability = 'available' AND d.collision_flag = 'none' AND d.safety_score >= 65"
         );
         return { trips: trips.rows, drivers: drivers.rows };
       });
@@ -44,46 +65,51 @@ export function createApp(pool = createPool()) {
     }
   });
 
-  app.post("/dispatch/offers", async (req, res) => {
-    if (!requirePool(req, res)) return;
-    const role = req.header("x-user-role");
-    if (!["dispatcher", "admin"].includes(role)) {
-      return res.status(403).json({ error: "dispatcher or admin role required" });
-    }
+  app.post("/dispatch/offers", requireRoles("dispatcher", "admin"), async (req, res) => {
     try {
-      const result = await withAppContext(pool, req.header("x-user-id"), role, async (client) => {
+      const result = await run(req, async (client) => {
         const driverResult = await client.query("SELECT * FROM drivers WHERE id = $1", [req.body.driver_id]);
         if (driverResult.rows.length === 0) return { status: 404, body: { error: "Driver not found." } };
         const error = safetyError(driverResult.rows[0]);
         if (error) return { status: 422, body: { error } };
 
-        if (req.body.minor_flag) {
-          if (!req.body.trip_id || !req.body.guardian_phone) {
+        const trip = await client.query("SELECT id, minor_flag FROM trips WHERE id = $1", [req.body.trip_id]);
+        if (trip.rows.length === 0) return { status: 404, body: { error: "Trip not found." } };
+
+        let guardianConfirmed = false;
+        if (trip.rows[0].minor_flag) {
+          if (!req.body.guardian_phone) {
             return { status: 422, body: { error: "Minor trip requires guardian confirmation by phone." } };
           }
           if (!req.body.override_reason) {
-            return { status: 422, body: { error: "Minor guardian override requires a logged reason." } };
+            return { status: 422, body: { error: "Minor trip requires a logged reason." } };
           }
           const guardian = await client.query(
-            `SELECT gl.guardian_user_id, gu.phone
-             FROM trips t
-             JOIN guardian_links gl ON gl.minor_user_id = t.rider_id
+            `SELECT gu.phone
+             FROM guardian_links gl
+             JOIN trips t ON t.rider_id = gl.minor_user_id
              JOIN users gu ON gu.id = gl.guardian_user_id
-             WHERE t.id = $1 AND t.minor_flag = true
-               AND gl.status = 'approved'`,
+             WHERE t.id = $1 AND gl.status = 'approved'`,
             [req.body.trip_id]
           );
           if (guardian.rows.length === 0 || guardian.rows[0].phone !== req.body.guardian_phone) {
             return { status: 422, body: { error: "Guardian could not be confirmed by phone." } };
           }
-          await client.query(
-            `INSERT INTO trip_events (trip_id, event, actor_id, detail)
-             VALUES ($1, 'guardian_confirmed', $2, $3::jsonb)`,
-            [req.body.trip_id, req.header("x-user-id"),
-             JSON.stringify({ confirmed_by_phone: true, override_reason: req.body.override_reason })]
-          );
+          guardianConfirmed = true;
         }
-        return { status: 200, body: { offered: true } };
+
+        const offer = await client.query(
+          `INSERT INTO dispatch_offers (trip_id, driver_id, offered_by, guardian_confirmed_by_phone, override_reason)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING id, trip_id, driver_id, status, created_at`,
+          [req.body.trip_id, req.body.driver_id, req.auth.userId, guardianConfirmed,
+           req.body.override_reason ?? null]
+        );
+        await client.query(
+          "INSERT INTO trip_events (trip_id, event, actor_id, detail) VALUES ($1, 'offered', $2, $3::jsonb)",
+          [req.body.trip_id, req.auth.userId, JSON.stringify({ offer_id: offer.rows[0].id })]
+        );
+        return { status: 201, body: offer.rows[0] };
       });
       res.status(result.status).json(result.body);
     } catch {
@@ -91,16 +117,15 @@ export function createApp(pool = createPool()) {
     }
   });
 
-  app.post("/bookings", async (req, res) => {
-    if (!requirePool(req, res)) return;
+  app.post("/bookings", requireRoles("rider"), async (req, res) => {
     try {
-      const result = await withAppContext(pool, req.header("x-user-id"), req.header("x-user-role"), async (client) => {
-        const rider = await client.query("SELECT * FROM users WHERE id = $1", [req.body.rider_id]);
+      const result = await run(req, async (client) => {
+        const rider = await client.query("SELECT id, age_band FROM users WHERE id = $1", [req.auth.userId]);
         if (rider.rows.length === 0) return { status: 404, body: { error: "Rider not found." } };
 
         const approvedGuardians = await client.query(
           "SELECT guardian_user_id FROM guardian_links WHERE minor_user_id = $1 AND status = 'approved'",
-          [req.body.rider_id]
+          [req.auth.userId]
         );
         const error = minorBookingError(rider.rows[0], approvedGuardians.rows);
         if (error) return { status: 422, body: { error } };
@@ -111,8 +136,8 @@ export function createApp(pool = createPool()) {
           `INSERT INTO trips (rider_id, status, pickup_text, dropoff_text, persons,
                               full_vehicle, eco_share, backhaul, minor_flag, booked_by_guardian_id)
            VALUES ($1, 'requested', $2, $3, $4, $5, $6, $7, $8, $9)
-           RETURNING *`,
-          [req.body.rider_id, req.body.pickup_text, req.body.dropoff_text,
+           RETURNING id, status, persons, full_vehicle, eco_share, backhaul, minor_flag, created_at`,
+          [req.auth.userId, req.body.pickup_text ?? null, req.body.dropoff_text ?? null,
            req.body.persons ?? 1, req.body.full_vehicle ?? false,
            req.body.eco_share ?? false, req.body.backhaul ?? false, minor, guardianId]
         );
@@ -124,28 +149,23 @@ export function createApp(pool = createPool()) {
     }
   });
 
-  app.get("/fares", (_req, res) => {
-    res.type("html").send(`<!doctype html><html><body>
-      <main><h1>Fare proposals</h1>
-      <form id="proposal"><input name="rule_key" placeholder="Rule key" required>
-      <input name="value" type="number" min="0" step="0.01" required>
-      <textarea name="note" placeholder="Reason"></textarea>
-      <button>Propose fare change</button></form><script>
-      proposal.onsubmit=async e=>{e.preventDefault();const d=new FormData(e.target);
-      await fetch('/fares/proposals',{method:'POST',headers:{'content-type':'application/json','x-user-id':localStorage.userId||''},body:JSON.stringify({rule_key:d.get('rule_key'),value:Number(d.get('value')),note:d.get('note')})});e.target.reset();};
-      </script></main></body></html>`);
-  });
-
-  app.post("/fares/proposals", async (req, res) => {
-    if (!requirePool(req, res)) return;
+  app.post("/fares/proposals", requireRoles("admin"), async (req, res) => {
+    const { rule_key, value, note } = req.body ?? {};
+    if (!ALLOWED_FARE_KEYS.includes(rule_key)) {
+      return res.status(422).json({ error: "Unknown fare rule." });
+    }
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+      return res.status(422).json({ error: "Fare value must be a non-negative number." });
+    }
     try {
-      const result = await withAppContext(pool, req.header("x-user-id"), req.header("x-user-role"), async (client) => {
+      const result = await run(req, async (client) => {
         const version = await client.query("SELECT COALESCE(MAX(version), 0) + 1 AS version FROM fare_rules");
         const insert = await client.query(
           `INSERT INTO fare_rules (version, rule_key, value, status, proposed_by, note)
-           VALUES ($1, $2, $3, 'pending', $4, $5) RETURNING *`,
-          [version.rows[0].version, req.body.rule_key, req.body.value,
-           req.header("x-user-id"), req.body.note]
+           VALUES ($1, $2, $3, 'pending', $4, $5)
+           RETURNING id, version, rule_key, value, status, proposed_at`,
+          [version.rows[0].version, rule_key, value, req.auth.userId,
+           typeof note === "string" ? note.slice(0, 500) : null]
         );
         return insert.rows[0];
       });
@@ -155,21 +175,23 @@ export function createApp(pool = createPool()) {
     }
   });
 
-  app.post("/fares/:id/approve", async (req, res) => {
-    if (!requirePool(req, res)) return;
-    const role = req.header("x-user-role");
+  app.post("/fares/:id/approve", requireRoles("admin"), async (req, res) => {
     try {
-      const result = await withAppContext(pool, req.header("x-user-id"), role, async (client) => {
+      const result = await run(req, async (client) => {
         const owner = await client.query("SELECT value FROM platform_config WHERE key = 'owner_user_id'");
         if (!owner.rows[0]?.value) return { status: 409, body: { error: "Owner user ID is not configured." } };
-        if (req.header("x-user-id") !== owner.rows[0].value) {
+        if (req.auth.userId !== owner.rows[0].value) {
           return { status: 403, body: { error: "Only the owner can approve fare changes." } };
         }
-        await client.query(
-          "UPDATE fare_rules SET status = 'active', approved_by = $1, approved_at = now(), effective_from = now() WHERE id = $2",
-          [req.header("x-user-id"), req.params.id]
+        const update = await client.query(
+          `UPDATE fare_rules
+           SET status = 'active', approved_by = $1, approved_at = now(), effective_from = now()
+           WHERE id = $2 AND status = 'pending'
+           RETURNING id, version, rule_key, value, status`,
+          [req.auth.userId, req.params.id]
         );
-        return { status: 200, body: { active: true } };
+        if (update.rows.length === 0) return { status: 404, body: { error: "No pending fare proposal found." } };
+        return { status: 200, body: update.rows[0] };
       });
       res.status(result.status).json(result.body);
     } catch {
@@ -177,26 +199,23 @@ export function createApp(pool = createPool()) {
     }
   });
 
-  app.post("/trips/:id/quote", async (req, res) => {
-    if (!requirePool(req, res)) return;
+  app.post("/trips/:id/quote", requireRoles("dispatcher", "admin"), async (req, res) => {
+    const quote = req.body?.quote_gyd;
+    if (!Number.isInteger(quote) || quote < 0) {
+      return res.status(422).json({ error: "Quote must be a whole number of GYD." });
+    }
     try {
-      const result = await withAppContext(pool, req.header("x-user-id"), req.header("x-user-role"), async (client) => {
+      const result = await run(req, async (client) => {
         const fare = await client.query("SELECT COALESCE(MAX(version), 0) AS fare_version FROM fare_rules WHERE status = 'active'");
-        const version = Number(fare.rows[0].fare_version);
         const update = await client.query(
           `UPDATE trips
            SET status = 'quoted', quote_gyd = $1, fare_version = $2, updated_at = now()
            WHERE id = $3 AND status = 'requested' AND fare_version IS NULL
-           RETURNING *`,
-          [req.body.quote_gyd, version, req.params.id]
+           RETURNING id, status, quote_gyd, fare_version`,
+          [quote, Number(fare.rows[0].fare_version), req.params.id]
         );
         if (update.rows.length === 0) {
-          const existing = await client.query("SELECT * FROM trips WHERE id = $1", [req.params.id]);
-          if (existing.rows.length === 0) return { status: 404, body: { error: "Trip not found." } };
-          if (existing.rows[0].fare_version !== null) {
-            return { status: 409, body: { error: "Trip was already quoted; fare version cannot be changed." } };
-          }
-          return { status: 409, body: { error: "Trip could not be quoted in its current state." } };
+          return { status: 409, body: { error: "Trip cannot be quoted in its current state." } };
         }
         return { status: 200, body: update.rows[0] };
       });
@@ -206,11 +225,7 @@ export function createApp(pool = createPool()) {
     }
   });
 
-  app.post("/admin/rebuild-stats", async (req, res) => {
-    if (!requirePool(req, res)) return;
-    if (req.header("x-user-role") !== "admin") {
-      return res.status(403).json({ error: "admin role required" });
-    }
+  app.post("/admin/rebuild-stats", requireRoles("admin"), async (req, res) => {
     try {
       await rebuildDailyStats(pool);
       res.json({ rebuilt: true });
@@ -218,6 +233,8 @@ export function createApp(pool = createPool()) {
       res.status(500).json({ error: "Unable to rebuild summary tables." });
     }
   });
+
+  app.use((_req, res) => res.status(404).json({ error: "Not found." }));
 
   return app;
 }

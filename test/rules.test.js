@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { minorBookingError, safetyError } from "../src/rules.js";
+import { ALLOWED_FARE_KEYS, minorBookingError, safetyError } from "../src/rules.js";
 
 test("score 64 is not offered", () => {
   assert.match(safetyError({ collision_flag: "none", safety_score: 64, approval_status: "approved", availability: "available" }), /below 65/);
@@ -20,4 +20,10 @@ test("minor without guardian is rejected", () => {
 
 test("minor with guardian is accepted", () => {
   assert.equal(minorBookingError({ age_band: "under_13" }, [{ guardian_user_id: "guardian-id" }]), null);
+});
+
+test("fare rule allowlist contains the supported keys", () => {
+  assert.equal(ALLOWED_FARE_KEYS.length, 16);
+  assert.ok(ALLOWED_FARE_KEYS.includes("base_gyd"));
+  assert.ok(!ALLOWED_FARE_KEYS.includes("unapproved_rule"));
 });
