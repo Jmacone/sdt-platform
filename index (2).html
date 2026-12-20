@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src 'self' https://*.neonauth.c-8.us-east-2.aws.neon.tech http://localhost:3000; img-src 'self' data:; frame-ancestors 'none'">
+  <title>SDT RideConnect: Sign in</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=Plus+Jakarta+Sans:wght@400;600&family=JetBrains+Mono&display=swap">
+  <style>
+    :root {
+      --sdt-ink: #061231; --sdt-navy: #0a1f4d; --sdt-blue: #0b3b8c; --sdt-sky: #2bb3f0;
+      --sdt-gold: #ffc629; --sdt-green: #0e7a46; --sdt-red: #e03131;
+      --page: #f8fafc; --text: #0f172a;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--text);
+           font-family: "Plus Jakarta Sans", system-ui, sans-serif; line-height: 1.5; }
+    .flag-ribbon { height: 8px; background: linear-gradient(to right,
+      var(--sdt-green) 0 20%, var(--sdt-gold) 20% 40%, var(--sdt-red) 40% 60%,
+      #000 60% 80%, #fff 80% 100%); }
+    header { background: var(--sdt-navy); color: #fff; padding: 20px 16px; }
+    header h1 { font-family: "Archivo", sans-serif; font-size: 22px; margin: 0; }
+    header p { margin: 4px 0 0; color: #cfe3ff; font-size: 14px; }
+    main { max-width: 420px; margin: 24px auto; padding: 0 16px; }
+    .card { background: #fff; border: 1px solid #dbe3ef; border-radius: 12px; padding: 20px; }
+    label { display: block; font-weight: 600; margin: 14px 0 6px; }
+    input[type=email], input[type=password], input[type=text] {
+      width: 100%; min-height: 48px; padding: 10px 12px; font-size: 16px;
+      border: 1px solid #94a3b8; border-radius: 8px; }
+    .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 15px; }
+    .check input { width: 22px; height: 22px; margin-top: 2px; }
+    button { width: 100%; min-height: 48px; margin-top: 18px; font-size: 16px; font-weight: 600;
+             border: 0; border-radius: 8px; background: var(--sdt-gold); color: var(--sdt-ink); cursor: pointer; }
+    button.secondary { background: var(--sdt-blue); color: #fff; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 16px; }
+    .tabs button { margin-top: 0; background: #e2e8f0; color: var(--text); }
+    .tabs button[aria-selected=true] { background: var(--sdt-navy); color: #fff; }
+    .message { margin-top: 14px; padding: 12px; border-radius: 8px; font-size: 15px; }
+    .message.error { background: #fde8e8; color: #8a1c1c; }
+    .message.ok { background: #e6f6ee; color: #0a5a33; }
+    .notice { font-size: 13px; color: #334155; margin-top: 16px; }
+    .hidden { display: none; }
+    .code { font-family: "JetBrains Mono", monospace; letter-spacing: 4px; font-size: 20px; text-align: center; }
+    footer { text-align: center; font-size: 12px; color: #475569; padding: 24px 16px; }
+  </style>
+</head>
+<body>
+  <div class="flag-ribbon" aria-hidden="true"></div>
+  <header>
+    <h1>SDT RideConnect</h1>
+    <p>Sign in to book a ride or manage your trips.</p>
+  </header>
+
+  <main>
+    <div class="card">
+      <div class="tabs" role="tablist">
+        <button id="tab-signin" role="tab" aria-selected="true">Sign in</button>
+        <button id="tab-signup" role="tab" aria-selected="false">Create account</button>
+      </div>
+
+      <!-- Sign-in form -->
+      <form id="form-signin">
+        <label for="si-email">Email</label>
+        <input id="si-email" type="email" autocomplete="email" required>
+        <label for="si-password">Password</label>
+        <input id="si-password" type="password" autocomplete="current-password" required>
+        <button type="submit" id="btn-signin">Sign in</button>
+      </form>
+
+      <!-- Sign-up form -->
+      <form id="form-signup" class="hidden">
+        <label for="su-name">Full name</label>
+        <input id="su-name" type="text" autocomplete="name" required>
+        <label for="su-email">Email</label>
+        <input id="su-email" type="email" autocomplete="email" required>
+        <label for="su-password">Password (at least 8 characters)</label>
+        <input id="su-password" type="password" autocomplete="new-password" minlength="8" required>
+        <label class="check">
+          <input id="su-adult" type="checkbox" required>
+          <span>I am 18 or older. If you are under 18, a parent or guardian must create the account and link it to yours.</span>
+        </label>
+        <button type="submit" id="btn-signup">Create account</button>
+      </form>
+
+      <!-- Verification-code step -->
+      <form id="form-verify" class="hidden">
+        <p>We sent a 6-digit code to <strong id="verify-email"></strong>. Enter it below.</p>
+        <label for="vf-code">Verification code</label>
+        <input id="vf-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6"
+               class="code" autocomplete="one-time-code" required>
+        <button type="submit" id="btn-verify">Verify email</button>
+        <button type="button" id="btn-resend" class="secondary">Send a new code</button>
+      </form>
+
+      <!-- Signed-in state -->
+      <div id="signed-in" class="hidden">
+        <p>You are signed in as <strong id="me-email"></strong>.</p>
+        <button type="button" id="btn-signout" class="secondary">Sign out</button>
+      </div>
+
+      <div id="message" class="message hidden" role="status" aria-live="polite"></div>
+      <p class="notice">
+        Passwords are checked by our sign-in provider. This page never stores your password or your session token
+        in the browser's storage. Your session ends when you close this page.
+      </p>
+    </div>
+  </main>
+
+  <footer>
+    SDT RideConnect is powered by ShareDrop.Trading and GY-HUG Inc. Riders pay drivers directly. SDT does not hold your money.
+  </footer>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
